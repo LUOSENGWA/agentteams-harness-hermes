@@ -39,7 +39,7 @@ from hermes_worker.bridge import (
     _port_remap,
     bridge_openclaw_to_hermes,
 )
-from hermes_worker.config import WorkerConfig
+from hermes_worker.config import WorkerConfig, _endpoint_port
 from hermes_worker.sync import FileSync, push_loop, sync_loop
 from agentteams_skill_warnings import check_skill, report_warnings
 from worker_runtime_config import WORKER_CONFIG_REFRESH_SECONDS, sync_skill_files
@@ -147,10 +147,9 @@ class Worker:
         # use that port as the gateway port as well so the bridge's _port_remap
         # rewrites container-internal :8080 references correctly.
         if not os.environ.get("AGENTTEAMS_PORT_GATEWAY"):
-            from urllib.parse import urlparse
-            parsed = urlparse(self.config.minio_endpoint)
-            if parsed.port:
-                os.environ["AGENTTEAMS_PORT_GATEWAY"] = str(parsed.port)
+            port = _endpoint_port(self.config.minio_endpoint)
+            if port:
+                os.environ["AGENTTEAMS_PORT_GATEWAY"] = str(port)
 
         self._hermes_home.mkdir(parents=True, exist_ok=True)
         os.environ["HERMES_HOME"] = str(self._hermes_home)

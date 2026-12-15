@@ -3,6 +3,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+from urllib.parse import urlparse
+
+
+def _endpoint_port(endpoint: str) -> int | None:
+    """Return the explicit port of an endpoint, ignoring a malformed one."""
+    try:
+        return urlparse(endpoint).port
+    except ValueError:
+        return None
 
 
 class WorkerConfig:
