@@ -15,8 +15,19 @@ def test_delegate_progress_shows_the_declared_child_goals():
         display = MatrixProgress(send, SimpleNamespace(message_id='$source', source=SimpleNamespace(chat_id='!task')))
         await display.tool('child', 'delegate_task', {'tasks': [{'goal': '扫描目录'}, {'goal': '检查测试\n附加说明'}]})
         block = send.await_args.args[1]['org.agentteams.run']['blocks'][0]
+        assert [child['task'] for child in block['subagents']] == ['扫描目录', '检查测试']
+        assert [child['name'] for child in block['subagents']] == ['Hermes-1', 'Hermes-2']
+        assert block['subagents'][0]['status'] == 'running'
         assert block['subagent_action'] == 'spawn_agent'
         assert block['subagent_target'] == '扫描目录、检查测试'
+        await display.tool('child', 'delegate_task', {}, '{"results":[{"task_index":1,"status":"failed"},{"task_index":0,"status":"completed"}]}', finished=True)
+        final = send.await_args.args[1]['m.new_content']['org.agentteams.run']['blocks'][0]
+        assert [row['status'] for row in final['subagents']] == ['completed', 'failed']
+        await display.tool('bg', 'delegate_task', {'goal':'扫描', 'profile':'Scout'}, '{"status":"dispatched"}', finished=True)
+        child = send.await_args.args[1]['org.agentteams.run']['blocks'][0]['subagents'][0]
+        assert (child['name'], child['status']) == ('Scout', 'running')
+        await display.tool('list', 'delegate_task', {'action':'list'})
+        assert 'subagents' not in send.await_args.args[1]['org.agentteams.run']['blocks'][0]
     asyncio.run(check())
 
 

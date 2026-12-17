@@ -2,6 +2,7 @@
 import asyncio
 from contextvars import ContextVar
 from functools import wraps
+import json
 import logging
 import threading
 import time
@@ -51,6 +52,8 @@ class MatrixProgress:
         self.loop = asyncio.get_running_loop()
         self.lock, self.reasoning_lock = asyncio.Lock(), threading.Lock()
         self.pending, self.calls, self.reasoning_text = [], {}, ''
+        self.children = {}
+        self.child_count = 0
         self.reasoning_step, self.last_preview = 0, None
         self.failed = False
         self.replied = False
@@ -116,15 +119,46 @@ class MatrixProgress:
         from agent.display import _detect_tool_failure
         block = {'type': 'tool_call', 'tool_name': name, 'tool_call_id': identity,
                  'arguments': bounded(arguments or {}), 'status': 'running'}
-        if name == 'delegate_task' and isinstance(arguments, dict):
-            tasks = arguments.get('tasks')
-            tasks = tasks if isinstance(tasks, list) and tasks else [arguments]
-            goals = [progress_text(task['goal']).strip().split('\n', 1)[0][:80] for task in tasks[:4]
-                     if isinstance(task, dict) and isinstance(task.get('goal'), str) and task['goal'].strip()]
-            block.update(subagent_action='spawn_agent', subagent_target='、'.join(goals))
         if finished:
             failed, _ = _detect_tool_failure(name, result)
             block.update(status='failed' if failed else 'succeeded', result=bounded(result), finished_at=int(time.time() * 1000))
+        if name == 'delegate_task' and (identity in self.children or (
+                isinstance(arguments, dict) and str(arguments.get('action') or 'spawn').strip().lower() == 'spawn')):
+            if identity not in self.children and isinstance(arguments, dict):
+                tasks = arguments.get('tasks')
+                tasks = tasks if isinstance(tasks, list) and tasks else [arguments]
+                self.children[identity] = []
+                for row in tasks:
+                    if not isinstance(row, dict):
+                        continue
+                    self.child_count += 1
+                    label = row.get('name') or row.get('agent_name') or row.get('profile') or row.get('role')
+                    goal = row.get('goal')
+                    self.children[identity].append({
+                        'id': f'child-{self.child_count}',
+                        'name': progress_text(label.strip())[:48] if isinstance(label, str) and label.strip() else f'Hermes-{self.child_count}',
+                        'task': progress_text(goal.strip().split('\n', 1)[0])[:120] if isinstance(goal, str) else '',
+                    })
+            states = {}
+            fallback = 'failed' if finished and failed else 'running'
+            if finished:
+                try:
+                    report = json.loads(result) if isinstance(result, str) else result
+                except ValueError:
+                    report = None
+                if isinstance(report, dict):
+                    entries = report.get('results') or report.get('inline_results')
+                    for item in entries if isinstance(entries, list) else []:
+                        if isinstance(item, dict) and isinstance(item.get('task_index'), int):
+                            state = item.get('status')
+                            states[item['task_index']] = {
+                                'completed': 'completed', 'interrupted': 'stopped', 'error': 'failed',
+                                'failed': 'failed', 'timeout': 'failed',
+                            }.get(state, fallback)
+            children = [{**row, 'status': states.get(i, fallback)}
+                        for i, row in enumerate(self.children.get(identity, []))]
+            block.update(subagent_action='spawn_agent', subagents=children,
+                         subagent_target='、'.join(child['task'][:80] for child in children[:4]))
         await self.publish('tool:' + identity, block, segment=segment)
 
     async def publish(self, key, block, *, segment=None):
